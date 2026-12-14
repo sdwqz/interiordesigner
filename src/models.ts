@@ -16,11 +16,11 @@ function shadowTexture(){
   return new T.CanvasTexture(c)
 }
 
-export function createModels(){
+export function createModels(needed:Kind[]=kinds){
   const map=shadowTexture()
   const models={} as Record<Kind,T.Group>
-  for(const k of kinds){
-    const model=['sofa','chair','table','console','shelf','pouf','bed','desk'].includes(k)?furniture(k):decor(k)
+  for(const k of needed){
+    const model=['sofa','chair','table','console','shelf','pouf','bed','desk','dining','bent','wardrobe','nightstand','loveseat','bench','tv','vanity'].includes(k)?furniture(k):decor(k)
     const [,,category,w,d]=catalog[k]
     model.traverse(o=>{
       if(o instanceof T.Mesh){
@@ -40,7 +40,9 @@ export function createModels(){
   return models
 }
 
+let cached:Record<Kind,string>|undefined
 export function previews(renderer:T.WebGLRenderer,models:ReturnType<typeof createModels>){
+  if(cached)return cached
   const scene=new T.Scene()
   const key=new T.DirectionalLight('#fff4e8',2.45)
   key.position.set(-3,6,5)
@@ -59,7 +61,7 @@ export function previews(renderer:T.WebGLRenderer,models:ReturnType<typeof creat
       if(o instanceof T.Mesh && o.name!=='contact')box.expandByObject(o)
     })
     const center=box.getCenter(new T.Vector3())
-    camera.position.copy(center).add(new T.Vector3(4,k.includes('rug')?8:3.7,9))
+    camera.position.copy(center).add(new T.Vector3(4,catalog[k][2]==='Ковры'?8:3.7,9))
     camera.lookAt(center)
     camera.updateMatrixWorld()
     const size=box.applyMatrix4(camera.matrixWorldInverse).getSize(new T.Vector3())
@@ -74,5 +76,6 @@ export function previews(renderer:T.WebGLRenderer,models:ReturnType<typeof creat
     if(contact)contact.visible=true
     scene.remove(model)
   }
+  cached=images
   return images
 }

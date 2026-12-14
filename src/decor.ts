@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
 const tau = Math.PI * 2
 const V = THREE.Vector3
@@ -78,7 +79,7 @@ function radial(angle: number, distance: number, height: number) {
 // the margins gives each leaf a distinct face and silhouette.
 function blade(model: Model, m: Material, base: THREE.Vector3, angle: number, reach: number,
   rise: number, bow: number, width: number, vein?: Material) {
-  const rows = vein ? 12 : 7
+  const rows = vein ? 12 : width < 0.03 ? 4 : 7
   const pos: number[] = [], idx: number[] = [], uv: number[] = []
   let prev = base
   for (let i = 0; i <= rows; i++) {
@@ -172,14 +173,149 @@ function planter(model: Model, kind: string) {
   }
 }
 
-function rugTexture(round: boolean) {
+function ball(model: Model, m: Material, p: THREE.Vector3, x: number, y = x, z = x) {
+  model.add(m, new THREE.SphereGeometry(1, 12, 8).scale(x, y, z).translate(p.x, p.y, p.z))
+}
+
+function tropical(model: Model, palm: boolean) {
+  const clay = finish(palm ? '#cb774b' : '#f5dcad')
+  const rim = finish(palm ? '#8a472f' : '#c26033')
+  model.turn(clay, [[0, 0], [0.151, 0], [0.174, 0.024], [0.204, 0.305],
+    [0.212, 0.322], [0.212, 0.347], [0.192, 0.347], [0.19, 0.31]])
+  model.turn(rim, [[0.191, 0.155], [0.195, 0.195], [0.195, 0.22], [0.191, 0.22]])
+  model.disk(rim, 0.198, 0.232, 0.242)
+  model.disk(finish('#4c3522'), 0.194, 0.308, 0.324)
+  if (palm) {
+    const trunk = finish('#81512e'), vein = finish('#869545')
+    const greens = ['#336344', '#5a883e', '#769641', '#456e33'].map(c => finish(c))
+    for (let n = 0; n < 3; n++) {
+      const base = radial(2.4 * n, 0.05, 0.3)
+      const top = radial(2.4 * n, 0.095, 1.53 - n * 0.31)
+      model.rod(trunk, base, top, 0.035, 0.016)
+      for (let i = 1; i < 10; i++) {
+        const t = i / 10
+        const p = base.clone().lerp(top, t)
+        model.rod(vein, p, p.clone().addScaledVector(up, 0.012), 0.039 - 0.019 * t, 0.036 - 0.019 * t)
+      }
+      for (let i = 0; i < 5; i++) {
+        const a = i * tau / 5 + n * 2.4
+        const reach = 0.452 - 0.07 * n
+        let last = top
+        for (let j = 1; j <= 8; j++) {
+          const t = j / 8
+          const y = 0.86 * t * (1 - t) + 0.16 * t * Math.sin(i * 2.4)
+          const p = top.clone().add(radial(a, t * reach, y))
+          model.rod(vein, last, p, 0.007 - t * 0.004, 0.006 - t * 0.004, 4)
+          for (const sign of [-1, 1]) {
+            blade(model, greens[(i + n) % 4], p, a + sign * (1.3 - t * 0.9),
+              0.178 * (1.1 - t), 0.1 - 0.25 * t, 0.035, 0.023)
+          }
+          last = p
+        }
+      }
+    }
+    return
+  }
+  const skin = finish('#427959'), ribs = finish('#719951')
+  const bloom = finish('#e85243')
+  for (const [x, y, height, radius] of [[0, 0.31, 1.04, 0.086], [-0.196, 0.62, 0.38, 0.061], [0.202, 0.85, 0.33, 0.055]]) {
+    if (x) {
+      model.rod(skin, new V(0, y, 0), new V(x, y, 0), radius, radius, 16)
+      ball(model, skin, new V(x, y, 0), radius)
+    }
+    const top = new V(x, y + height, 0)
+    model.rod(skin, new V(x, y, 0), top, radius, radius, 24)
+    ball(model, skin, top, radius)
+    for (let i = 0; i < 11; i++) {
+      const p = radial(i * tau / 11, radius, y).add(new V(x, 0, 0))
+      model.rod(ribs, p, p.clone().addScaledVector(up, height), 0.005, 0.005, 5)
+    }
+    if (x >= 0) for (let i = 0; i < 5; i++) {
+      ball(model, bloom, top.clone().add(radial(i * tau / 5, 0.018, radius)), 0.014, 0.032, 0.014)
+    }
+  }
+}
+
+function vase(model: Model) {
+  const glaze = finish('#55878a', 0.26)
+  model.turn(glaze, [[0, 0], [0.12, 0], [0.138, 0.015], [0.183, 0.164],
+    [0.196, 0.23], [0.195, 0.285], [0.18, 0.35], [0.09, 0.47], [0.062, 0.54],
+    [0.06, 0.64], [0.07, 0.653], [0.069, 0.67], [0.055, 0.67], [0.05, 0.58]])
+  model.disk(finish('#234a49'), 0.055, 0.598, 0.61)
+  const brass = finish('#e7af52', 0.34, 0.48)
+  model.disk(brass, 0.197, 0.257, 0.273)
+  model.disk(brass, 0.197, 0.239, 0.245)
+  const twig = finish('#654433'), buds = finish('#ffead1')
+  for (let i = 0; i < 7; i++) {
+    const a = i * 2.4
+    let p = radial(a, 0.017, 0.6)
+    for (let j = 1; j <= 6; j++) {
+      const next = radial(a + 0.08 * Math.sin(i + j), 0.017 + j * 0.027,
+        0.6 + j * (0.117 + Math.sin(i * 4) * 0.034))
+      model.rod(twig, p, next, 0.006 - j * 0.0007)
+      if (j > 2) {
+        const tip = next.clone().add(radial(a + (j % 2 ? 1 : -1), 0.061, 0.081))
+        model.rod(twig, next, tip, 0.002)
+        ball(model, buds, tip, 0.019, 0.029, 0.019)
+        ball(model, buds, next, 0.011, 0.018, 0.011)
+      }
+      p = next
+    }
+  }
+}
+
+function persian(c: CanvasRenderingContext2D) {
+  const wine = '#8b3030', cream = '#f2ce95', ink = '#263841', ochre = '#dd8d44'
+  function diamond(x: number, y: number, w: number, h: number, color: string) {
+    c.fillStyle = color
+    c.beginPath()
+    c.moveTo(x, y - h)
+    c.lineTo(x + w, y)
+    c.lineTo(x, y + h)
+    c.lineTo(x - w, y)
+    c.fill()
+  }
+  for (const [i, color] of [ink, cream, wine, ink, ochre, wine].entries()) {
+    const m = [0, 7, 12, 19, 52, 57][i]
+    c.fillStyle = color
+    c.fillRect(m, m, 520 - 2 * m, 1080 - 2 * m)
+  }
+  for (let x = 35; x <= 485; x += 25)
+    for (const y of [35, 1045]) diamond(x, y, 10, 10, x % 50 < 25 ? ochre : cream)
+  for (let y = 60; y < 1040; y += 25)
+    for (const x of [35, 485]) diamond(x, y, 10, 10, y % 50 < 25 ? ochre : cream)
+  for (let y = 90; y < 1040; y += 60) {
+    for (let x = 80; x < 470; x += 60) {
+      diamond(x, y, 8, 14, ochre)
+      diamond(x, y, 12, 5, cream)
+    }
+  }
+  for (const y of [226, 540, 854]) {
+    diamond(260, y, 195, 164, cream)
+    diamond(260, y, 181, 152, ink)
+    diamond(260, y, 145, 124, ochre)
+    diamond(260, y, 130, 110, wine)
+    c.save()
+    c.translate(260, y)
+    for (let i = 0; i < 8; i++) {
+      diamond(0, 48, 17, 38, i % 2 ? cream : ochre)
+      c.rotate(tau / 8)
+    }
+    c.restore()
+    diamond(260, y, 28, 28, ink)
+    diamond(260, y, 14, 14, cream)
+  }
+}
+
+function rugTexture(round: boolean, runner: boolean) {
   const canvas = document.createElement('canvas')
-  canvas.width = 768
-  canvas.height = round ? 768 : 534
+  canvas.width = runner ? 520 : 768
+  canvas.height = runner ? 1080 : round ? 768 : 534
   const c = canvas.getContext('2d')!
   c.fillStyle = round ? '#d5a467' : '#f8e9d2'
   c.fillRect(0, 0, canvas.width, canvas.height)
-  if (round) {
+  if (runner) persian(c)
+  else if (round) {
     for (let r = 6; r < 384; r += 8) {
       c.beginPath()
       c.arc(384, 384, r, 0, tau)
@@ -231,7 +367,7 @@ function rugTexture(round: boolean) {
   let seed = 120
   for (let p = 0; p < pixels.length; p += 4) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-    const weave = ((p / 4) % 3 === 0 ? -8 : 2) + (Math.floor(p / 3072) % 4 === 0 ? -10 : 3)
+    const weave = ((p / 4) % 3 === 0 ? -8 : 2) + (Math.floor(p / (4 * canvas.width)) % 4 === 0 ? -10 : 3)
     const grain = weave + (seed >>> 27) - 16
     for (let i = 0; i < 3; i++) pixels[p + i] += grain
   }
@@ -242,9 +378,10 @@ function rugTexture(round: boolean) {
   return texture
 }
 
-function carpet(model: Model, round: boolean) {
-  const w = round ? 1.1 : 1.475, d = round ? 1.1 : 1.025
-  const r = round ? 1.1 : 0.095
+function carpet(model: Model, kind: string) {
+  const round = kind === 'roundrug', runner = kind === 'runner'
+  const w = runner ? 0.65 : round ? 1.1 : 1.475, d = runner ? 1.35 : round ? 1.1 : 1.025
+  const r = runner ? 0.015 : round ? 1.1 : 0.095
   const shape = new THREE.Shape()
   if (round) shape.absarc(0, 0, r, 0, tau)
   else {
@@ -263,7 +400,7 @@ function carpet(model: Model, round: boolean) {
     uv.setXY(i, 0.5 + pos.getX(i) / (2 * w), 0.5 + pos.getY(i) / (2 * d))
   }
   const material = finish('#ffffff', 1)
-  material.map = rugTexture(round)
+  material.map = rugTexture(round, runner)
   model.add(material, g.rotateX(-Math.PI / 2).translate(0, 0.002, 0))
 }
 
@@ -307,8 +444,139 @@ function lamp(model: Model, kind: string) {
   }
 }
 
+function speaker(model: Model) {
+  const wood = finish('#8e502d'), trim = finish('#c3834a')
+  const panel = finish('#272427'), rubber = finish('#141318'), brass = finish('#dcac55', 0.4, 0.48)
+  const cone = finish('#ede1bf')
+  model.add(wood, new RoundedBoxGeometry(0.4, 0.82, 0.35, 2, 0.014).translate(0, 0.53, -0.015))
+  model.add(trim, new RoundedBoxGeometry(0.378, 0.79, 0.023, 1, 0.008).translate(0, 0.53, 0.154))
+  model.add(panel, new RoundedBoxGeometry(0.362, 0.776, 0.022, 1, 0.008).translate(0, 0.53, 0.157))
+  for (const x of [-1, 1]) for (const z of [-1, 1]) {
+    model.rod(wood, new V(x * 0.159, 0.005, z * 0.132), new V(x * 0.123, 0.14, z * 0.106), 0.016, 0.025)
+  }
+  for (const [x, y, r] of [[0, 0.376, 0.153], [-0.06, 0.718, 0.098], [0.105, 0.758, 0.047]]) {
+    model.rod(rubber, new V(x, y, 0.165), new V(x, y, 0.173), r, r, 32)
+    model.add(brass, new THREE.TorusGeometry(r * 0.95, 0.004, 6, 32).translate(x, y, 0.174))
+    model.add(rubber, new THREE.TorusGeometry(r * 0.8, r * 0.095, 8, 32).translate(x, y, 0.175))
+    model.rod(cone, new V(x, y, 0.173), new V(x, y, 0.179), r * 0.75, r * 0.71, 32)
+    ball(model, rubber, new V(x, y, 0.179), r * 0.35, r * 0.35, 0.011)
+  }
+  model.add(brass, new THREE.BoxGeometry(0.076, 0.024, 0.005).translate(0, 0.177, 0.17))
+}
+
+function mirror(model: Model) {
+  const frame = finish('#875032'), brass = finish('#cea255', 0.33, 0.52)
+  const glass = finish('#c0dbdd', 0.15, 0.17)
+  const shine = finish('#eff6ec', 0.22)
+  function panel(mat: Material, w: number, z: number, depth: number) {
+    const shape = new THREE.Shape()
+    shape.moveTo(-w, 0.4 - w)
+    shape.lineTo(w, 0.4 - w)
+    shape.absarc(0, 1.41, w, 0, Math.PI)
+    shape.closePath()
+    model.add(mat, new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false })
+      .translate(0, 0, z).rotateX(-0.104).translate(0, 0.005, 0.18))
+  }
+  panel(frame, 0.4, 0, 0.038)
+  panel(brass, 0.364, 0.038, 0.004)
+  panel(glass, 0.353, 0.042, 0.004)
+  for (const [height, size] of [[0.59, 0.026], [0.68, 0.085]]) {
+    const glint = new THREE.Shape()
+    glint.moveTo(-0.353, height)
+    glint.lineTo(0.353, height + 0.417)
+    glint.lineTo(0.353, height + size + 0.417)
+    glint.lineTo(-0.353, height + size)
+    model.add(shine, new THREE.ShapeGeometry(glint).translate(0, 0, 0.047)
+      .rotateX(-0.104).translate(0, 0.005, 0.18))
+  }
+  for (const x of [-0.3, 0.3]) {
+    model.rod(frame, new V(x, 0.006, -0.206), new V(x, 1.14, 0.069), 0.023, 0.018)
+    model.rod(brass, new V(x, 0.37, -0.115), new V(x, 0.37, 0.157), 0.006)
+  }
+  model.rod(frame, new V(-0.3, 0.14, -0.175), new V(0.3, 0.14, -0.175), 0.016)
+}
+
+function rack(model: Model) {
+  const oak = finish('#a55f36'), brass = finish('#bc8a45', 0.36, 0.55)
+  model.disk(oak, 0.029, 0.157, 1.76)
+  model.disk(brass, 0.033, 1.362, 1.401)
+  ball(model, oak, new V(0, 1.767, 0), 0.042)
+  for (let i = 0; i < 4; i++) {
+    const a = i * tau / 4
+    model.rod(oak, radial(a, 0.32, 0.017), new V(0, 0.24, 0), 0.021, 0.027)
+    const tip = radial(a, 0.206, 1.64 - i * 0.104)
+    model.rod(oak, new V(0, tip.y - 0.2, 0), tip, 0.02, 0.016)
+    ball(model, brass, tip, 0.027)
+  }
+  const straw = finish('#e1b466')
+  const ribbon = finish('#4a342c')
+  function hat(m: Material, r: number, y: number, h: number) {
+    model.add(m, new THREE.CylinderGeometry(r * 0.976, r, h, 32)
+      .translate(0, y, 0).rotateZ(0.74).translate(-0.172, 1.418, 0))
+  }
+  hat(straw, 0.193, 0, 0.016)
+  hat(straw, 0.108, 0.057, 0.105)
+  hat(ribbon, 0.11, 0.027, 0.031)
+  const leather = finish('#23584e', 0.54)
+  model.add(leather, new RoundedBoxGeometry(0.297, 0.269, 0.138, 2, 0.033).translate(0, 1.086, 0.168))
+  model.add(leather, new RoundedBoxGeometry(0.301, 0.131, 0.036, 2, 0.015).translate(0, 1.163, 0.233))
+  ball(model, brass, new V(0, 1.116, 0.254), 0.022, 0.015, 0.006)
+  for (const sign of [-1, 1]) {
+    model.rod(leather, new V(0.122 * sign, 1.19, 0.18), new V(0, 1.518, 0.181), 0.009)
+  }
+}
+
+function basket(model: Model) {
+  const straw = finish('#bf8249'), reed = finish('#dfa965'), dark = finish('#87542e')
+  model.turn(straw, [[0, 0], [0.174, 0], [0.2, 0.02], [0.232, 0.287],
+    [0.222, 0.349], [0.208, 0.349], [0.212, 0.12], [0, 0.12]])
+  for (let i = 0; i < 18; i++) {
+    const y = 0.014 + i * 0.0195
+    const radius = 0.199 + 0.12 * Math.min(y, 0.28) - 0.15 * Math.max(0, y - 0.28)
+    model.add(i === 5 || i === 6 || i === 14 ? dark : reed,
+      new THREE.TorusGeometry(radius, 0.009, 6, 40).rotateX(Math.PI / 2).translate(0, y, 0))
+  }
+  for (let i = 0; i < 40; i++) {
+    const a = i * tau / 40
+    model.rod(straw, radial(a, 0.201, 0.012), radial(a, 0.238, 0.287), 0.004)
+  }
+  for (const x of [-0.207, 0.207]) {
+    model.add(reed, new THREE.TorusGeometry(0.068, 0.012, 8, 24, Math.PI)
+      .rotateY(Math.PI / 2).translate(x, 0.332, 0))
+  }
+  const blanket = finish('#ac4936'), trim = finish('#edc490')
+  blanket.side = THREE.DoubleSide
+  trim.side = THREE.DoubleSide
+  ball(model, blanket, new V(0, 0.344, -0.028), 0.188, 0.086, 0.168)
+  const folds = [[-0.085, 0.39], [0.01, 0.455], [0.134, 0.44], [0.204, 0.409],
+    [0.241, 0.35], [0.247, 0.201], [0.245, 0.188], [0.242, 0.16], [0.242, 0.145], [0.24, 0.123]]
+  for (let j = 1; j < folds.length; j++) {
+    const g = new THREE.PlaneGeometry(1, 1, 24, 1)
+    const pos = g.getAttribute('position')
+    for (let i = 0; i < pos.count; i++) {
+      const t = (i % 25) / 24
+      const [z, y] = folds[i < 25 ? j - 1 : j]
+      const ripple = Math.sin(t * tau * 3) * 0.012
+      const x = (t - 0.5) * 0.267
+      const p = new V(x, y + ripple, z + ripple - x * x * 1.7)
+      pos.setXYZ(i, p.x, p.y, p.z)
+      if (j === folds.length - 1 && i >= 25) {
+        model.rod(trim, p, p.clone().addScaledVector(up, -0.036), 0.003)
+      }
+    }
+    g.computeVertexNormals()
+    model.add(j === 6 || j === 8 ? trim : blanket, g)
+  }
+}
+
 export function decor(kind: string): THREE.Group {
   const model = new Model()
+  if (kind === 'palm' || kind === 'cactus') tropical(model, kind === 'palm')
+  if (kind === 'vase') vase(model)
+  if (kind === 'mirror') mirror(model)
+  if (kind === 'speaker') speaker(model)
+  if (kind === 'basket') basket(model)
+  if (kind === 'rack') rack(model)
   if (kind === 'stool') {
     const oak = finish('#a7693e')
     for (let i = 0; i < 3; i++) {
@@ -321,6 +589,6 @@ export function decor(kind: string): THREE.Group {
   }
   if (['plant', 'ficus', 'stool'].includes(kind)) planter(model, kind)
   if (['floorlamp', 'pendant', 'mushroom'].includes(kind)) lamp(model, kind)
-  if (kind === 'rug' || kind === 'roundrug') carpet(model, kind === 'roundrug')
+  if (['rug', 'roundrug', 'runner'].includes(kind)) carpet(model, kind)
   return model.build()
 }

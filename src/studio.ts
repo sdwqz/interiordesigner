@@ -1,8 +1,9 @@
 import * as T from 'three'
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import {room} from './room'
+import {polygonRoom} from './polygonRoom'
 import {createModels,previews} from './models'
-import {catalog,clamp,inside,type Item,type Project} from './project'
+import {catalog,clamp,inside,bounds,defaultRoom,slope,type Item,type Project} from './project'
 
 type Callbacks = {
   select:(id:string|null)=>void
@@ -10,11 +11,21 @@ type Callbacks = {
   zoom:(z:number)=>void
 }
 
-export function studio(canvas:HTMLCanvasElement, callbacks:Callbacks){
+export function studio(canvas:HTMLCanvasElement, callbacks:Callbacks, demo=false){
   const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true})
   const scene=new T.Scene()
   const camera=new T.OrthographicCamera(-1,1,1,-1,.1,80)
-  const shell=room()
+  let shell=room()
+  function release(root:T.Object3D){
+    const materials=new Set<T.Material & {map?:T.Texture}>()
+    root.traverse(o=>{
+      if(o instanceof T.Mesh||o instanceof T.LineSegments){
+        o.geometry.dispose()
+        for(const m of Array.isArray(o.material)?o.material:[o.material])materials.add(m)
+      }
+    })
+    for(const m of materials){m.map?.dispose();m.dispose()}
+  }
   const models=createModels()
   const images=previews(renderer,models)
   const sun=new T.DirectionalLight()
@@ -33,7 +44,7 @@ export function studio(canvas:HTMLCanvasElement, callbacks:Callbacks){
   scene.add(shell,sun,sky,fill,...bulbs)
   const objects=new Map<string,T.Group>()
   const selection=new T.LineSegments(new T.EdgesGeometry(new RoundedBoxGeometry(1,.018,1,2,.008)),
-    new T.LineBasicMaterial({color:'#6943ff',depthTest:false,transparent:true}))
+    new T.LineBasicMaterial({color:'#ff6d22',depthTest:false,transparent:true}))
   selection.renderOrder=10
   scene.add(selection)
   let azimuth=.68, zoom=1, plan=false, selected:string|null=null, project:Project
@@ -47,12 +58,18 @@ export function studio(canvas:HTMLCanvasElement, callbacks:Callbacks){
   function fit(width:number,height:number,scale:number){
     const elevation=plan?Math.PI/2-.0001:.53
     const a=plan?0:azimuth
-    const w=6.14*Math.cos(a)+4.84*Math.sin(a)
-    const depth=6.14*Math.sin(a)+4.84*Math.cos(a)
-    const h=depth*Math.sin(elevation)+3.3*Math.cos(elevation)
+    const r=project?.room??defaultRoom
+    const k=slope(r), c=Math.cos(a), s=Math.sin(a)
+    shell.userData.faceCamera?.(a,plan)
+    const pad=r.outline ? .48 : .17
+    const w=(r.width+pad)*Math.abs(c)+(r.depth+pad)*Math.abs(k*c-s)
+    const depth=(r.width+pad)*Math.abs(s)+(r.depth+pad)*Math.abs(k*s+c)
+    const h=depth*Math.sin(elevation)+(r.height+.22)*Math.cos(elevation)
     const half=Math.max(w*height/width,h)*.54/scale
-    const center=new T.Vector3(-.07,1.45,-.07)
-    camera.position.setFromSphericalCoords(15,Math.PI/2-elevation,a).add(center)
+    const offset=r.outline?0:-.07
+    const center=new T.Vector3(offset,r.height/2-.1,offset)
+    camera.far=Math.max(80,half*6+40)
+    camera.position.setFromSphericalCoords(Math.max(22,half*2),Math.PI/2-elevation,a).add(center)
     camera.lookAt(center)
     camera.top=half
     camera.bottom=-half
@@ -64,8 +81,9 @@ export function studio(canvas:HTMLCanvasElement, callbacks:Callbacks){
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight
     if(!w||!h)return
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1,2))
-    renderer.setSize(w,h,false)
+    const ratio=Math.min(window.devicePixelRatio || 1,2)
+    if(renderer.getPixelRatio()!==ratio)renderer.setPixelRatio(ratio)
+    if(canvas.width!==Math.floor(w*ratio)||canvas.height!==Math.floor(h*ratio))renderer.setSize(w,h,false)
     fit(w,h,zoom)
     draw()
   }
@@ -73,18 +91,40 @@ export function studio(canvas:HTMLCanvasElement, callbacks:Callbacks){
   observer.observe(canvas)
   function position(it:Item){
     const o=objects.get(it.id)!
-    o.position.set(it.x,0,it.z)
+    const {scale}=bounds(it,project.room)
+    o.scale.setScalar(scale)
+    o.position.set(it.x,it.kind==='pendant'?project.room.height-3.1*scale:0,it.z)
     o.rotation.y=it.angle
     const light=bulbs.find(b=>b.userData.owner===it.id)
     if(light)light.position.set(it.x,light.position.y,it.z)
     if(it.id===selected){
       const [,,,w,d]=catalog[it.kind]
-      selection.scale.set(w+.07,1,d+.07)
+      selection.scale.set(w*scale+.07,1,d*scale+.07)
       selection.rotation.y=it.angle
-      selection.position.set(it.x,it.kind==='pendant' && !plan?2.06:.039,it.z)
+      selection.position.set(it.x,it.kind==='pendant' && !plan?project.room.height-1.04*scale:.039,it.z)
     }
   }
   function update(data:Project,id:string|null,isPlan:boolean,level:number){
+    if(project?.room!==data.room){
+      const r=data.room
+      if(r.outline!==project?.room.outline || (r.outline && project?.room.height!==r.height)){
+        scene.remove(shell)
+        release(shell)
+        shell=r.outline?polygonRoom(r.outline.points,r.outline.openings,r.height):room()
+        scene.add(shell)
+        if(!r.outline)azimuth=.68
+      }
+      if(!r.outline){
+        shell.matrixAutoUpdate=false
+        shell.matrix.makeScale(r.width/6,r.height/3.1,r.depth/4.7)
+        shell.matrix.elements[8]=slope(r)*r.depth/4.7
+        shell.matrixWorldNeedsUpdate=true
+        shell.userData.setCut(r.cut*6/r.width,r.cut*4.7/r.depth)
+      }
+      const side=Math.max(5,Math.hypot(r.width+Math.abs(slope(r))*r.depth,r.depth)*.56)
+      Object.assign(sun.shadow.camera,{left:-side,right:side,top:side,bottom:-side,far:48+side*4})
+      sun.shadow.camera.updateProjectionMatrix()
+    }
     project=data
     selected=id
     plan=isPlan
@@ -92,7 +132,7 @@ export function studio(canvas:HTMLCanvasElement, callbacks:Callbacks){
     const hour=data.hour
     const day=clamp(Math.sin((hour-5.7)*Math.PI/14)*2,0,1)
     const midday=clamp(1-Math.abs(hour-13)/6,0,1)
-    sun.position.set(-8,2+midday*4.4,(hour-13)*1.25)
+    sun.position.set(-8,2+midday*4.4,(hour-13)*1.25).multiplyScalar(Math.max(1.7,sun.shadow.camera.right*.2))
     sun.color.set('#ff9b50').lerp(new T.Color('#fff5df'),midday)
     sun.intensity=day*(2+midday)
     sky.color.set('#898fe7').lerp(new T.Color('#fffaff'),day)
@@ -102,6 +142,7 @@ export function studio(canvas:HTMLCanvasElement, callbacks:Callbacks){
     shell.traverse(o=>{
       if(!(o instanceof T.Mesh))return
       if(o.material.name==='wall')o.material.color.set(data.wall)
+      if(o.material.name==='floor')o.material.color.set(data.room.floor)
       if(o.material.name==='sky')o.material.color.set('#172659').lerp(new T.Color('#ffffff'),day)
     })
     for(const [key,object] of objects){
@@ -132,7 +173,7 @@ export function studio(canvas:HTMLCanvasElement, callbacks:Callbacks){
         if(data.lamps && index<bulbs.length){
           const lamp=bulbs[index++]
           lamp.userData.owner=it.id
-          lamp.position.set(it.x,it.kind==='pendant'?1.93:it.kind==='floorlamp'?1.3:.66,it.z)
+          lamp.position.set(it.x,it.kind==='pendant'?data.room.height-1.17*o.scale.y:(it.kind==='floorlamp'?1.3:.66)*o.scale.y,it.z)
           lamp.intensity=(it.kind==='pendant'?5:2.4)*(1-day*.89)
         }
       }
@@ -158,7 +199,7 @@ export function studio(canvas:HTMLCanvasElement, callbacks:Callbacks){
   canvas.onpointerdown=e=>{
     if(drag||e.button!==0)return
     const start=point(e.clientX,e.clientY)
-    const item=pick()
+    const item=demo?undefined:pick()
     canvas.setPointerCapture(e.pointerId)
     drag={pointer:e.pointerId,x:e.clientX,y:e.clientY,start,angle:azimuth,item}
     callbacks.select(item?.id??null)
@@ -167,7 +208,7 @@ export function studio(canvas:HTMLCanvasElement, callbacks:Callbacks){
   canvas.onpointermove=e=>{
     const p=point(e.clientX,e.clientY)
     if(!drag){
-      canvas.style.cursor=pick()?'grab':plan?'default':'ew-resize'
+      canvas.style.cursor=demo||pick()?'grab':plan?'default':'ew-resize'
       return
     }
     if(drag.pointer!==e.pointerId)return
@@ -175,11 +216,11 @@ export function studio(canvas:HTMLCanvasElement, callbacks:Callbacks){
     if(Math.hypot(dx,e.clientY-drag.y)<3)return
     const it=drag.item
     if(it && objects.has(it.id)){
-      drag.next=inside({...it,x:it.x+p.x-drag.start.x,z:it.z+p.z-drag.start.z})
+      drag.next=inside({...it,x:it.x+p.x-drag.start.x,z:it.z+p.z-drag.start.z},project.room)
       position(drag.next)
       draw()
     }else if(!plan){
-      azimuth=clamp(drag.angle-dx*.006,0,Math.PI/2)
+      azimuth=project.room.outline?drag.angle-dx*.006:clamp(drag.angle-dx*.006,0,Math.PI/2)
       fit(canvas.clientWidth,canvas.clientHeight,zoom)
       draw()
     }
@@ -193,6 +234,7 @@ export function studio(canvas:HTMLCanvasElement, callbacks:Callbacks){
     draw()
   }
   canvas.onwheel=e=>{
+    if(demo)return
     e.preventDefault()
     callbacks.zoom(zoom+(e.deltaY>0?-.1:.1))
   }
@@ -213,9 +255,20 @@ export function studio(canvas:HTMLCanvasElement, callbacks:Callbacks){
     resize()
     return out.toDataURL('image/png')
   }
-  return {images,point,update,png,reset:()=>{azimuth=.68; resize()},dispose:()=>{
+  function assemble(progress:number){
+    let order=0
+    for(const obj of objects.values()){
+      const t=clamp(progress*2-order++*.1,0,1)
+      obj.position.y=(1-t)**3*1.1
+      obj.scale.setScalar(1-(1-t)**4)
+    }
+    draw()
+  }
+  return {images,point,update,png,assemble,reset:()=>{azimuth=.68; resize()},dispose:()=>{
     observer.disconnect()
     cancelAnimationFrame(frame)
+    sun.shadow.dispose()
+    for(const root of [scene,...Object.values(models)])release(root)
     renderer.dispose()
   }}
 }

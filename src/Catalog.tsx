@@ -1,7 +1,8 @@
 import {useState} from 'react'
 import {useDraggable} from '@dnd-kit/core'
-import {Armchair,PaintRoller,Sun,Search,Plus,X,Check,Palette,Lightbulb,ChevronDown,ChevronRight} from 'lucide-react'
-import {catalog,kinds,money,type Kind,type Project} from './project'
+import {Armchair,PaintRoller,Sun,Search,Plus,X,Check,Palette,Lightbulb,ChevronDown,ChevronRight,Scaling} from 'lucide-react'
+import {catalog,kinds,money,defaultRoom,reshape,editableOutline,area,bounds,type Kind,type Project} from './project'
+import {box} from './outline'
 
 const colors = [
   ['Лён','#f8eadd'],['Фарфор','#fffdfa'],['Кашемир','#ecd4b5'],['Песок','#d7b892'],
@@ -10,7 +11,12 @@ const colors = [
   ['Небо','#b1d5ed'],['Лаванда','#cbc2eb'],['Деним','#718ab1'],['Графит','#484658']
 ]
 const groups=['Все',...new Set(kinds.map(k=>catalog[k][2]))]
-const tabs=[['Мебель',Armchair],['Стены',PaintRoller],['Свет',Sun]] as const
+const tabs=[['Мебель',Armchair],['Комната',Scaling],['Стены',PaintRoller],['Свет',Sun]] as const
+const dimensions=[
+  ['width','Ширина',2.5,10],['depth','Глубина',2.5,9],['height','Высота',2.4,4.5],
+  ['angle','Угол стен',70,110],['cut','Срез угла',0,1.5]
+] as const
+const floors=[['Дуб','#ffffff'],['Орех','#bd9479'],['Графит','#69636b'],['Мёд','#ffc478']]
 
 function Tile({kind,image,add}:{kind:Kind,image?:string,add:(k:Kind)=>void}){
   const {attributes,listeners,setNodeRef,isDragging}=useDraggable({id:kind})
@@ -26,13 +32,17 @@ function Tile({kind,image,add}:{kind:Kind,image?:string,add:(k:Kind)=>void}){
 }
 
 type Props={
+  editWalls:()=>void
   images?:Record<Kind,string>, project:Project, add:(kind:Kind)=>void,
   change:(patch:Partial<Project>,group?:string)=>void, close:()=>void
 }
-export function Catalog({images,project,add,change,close}:Props){
+export function Catalog({images,project,add,change,close,editWalls}:Props){
   const [tab,setTab]=useState(0)
   const [query,search]=useState('')
   const [group,filter]=useState('Все')
+  const {room}=project
+  const {points,openings}=editableOutline(room)
+  const {width:w,depth:d}=box(points)
   const results=kinds.filter(k=>(group==='Все'||catalog[k][2]===group) &&
     catalog[k][0].toLowerCase().includes(query.trim().toLowerCase()))
   return <>
@@ -62,6 +72,26 @@ export function Catalog({images,project,add,change,close}:Props){
       </div>
     </>}
     {tab===1 && <div className="settings">
+      <h2>Размеры комнаты</h2>
+      <div className="room-diagram">
+        <svg viewBox={[-w/2-.3,-d/2-.3,w+.6,d+.6].join(' ')} aria-label="Контур комнаты">
+          <polygon points={points.map(p=>p.x+','+p.z).join(' ')}
+            stroke="currentColor" fill="currentColor" fillOpacity=".14" strokeWidth=".14" strokeLinejoin="round"/>
+        </svg>
+        <b>{area(room).toLocaleString('ru-RU',{maximumFractionDigits:2})} м²</b>
+      </div>
+      <button className="custom edit-walls" onClick={editWalls}>Стены, окна и двери</button>
+      {room.outline&&<p>{points.length} стен · {openings.length} проёмов · {w.toFixed(2)} × {d.toFixed(2)} м</p>}
+      {dimensions.filter(([field])=>!room.outline||field==='height').map(([field,label,min,max])=><label key={field} className="measure">
+        <span>{label}</span><b>{room[field].toLocaleString('ru-RU')}{field==='angle'?'°':' м'}</b>
+        <input aria-label={label} type="range" min={room.outline?Math.max(min,...openings.map(o=>Math.ceil((o.sill+o.height+.1)*10-1e-6)/10)):min} max={max} step={field==='angle'?1:.1}
+          value={room[field]} onChange={e=>change(reshape(project,{...room,[field]:+e.target.value}),field)}/>
+      </label>)}
+      <button className="custom" onClick={()=>change(reshape(project,{...defaultRoom,floor:room.floor}))}>{room.outline?'Вернуть стандартную комнату':'Сбросить размеры'}</button>
+      {project.items.some(it=>bounds(it,room).scale<(it.scale??1)) &&
+        <p>Крупные предметы временно уменьшены, чтобы поместиться в комнате.</p>}
+    </div>}
+    {tab===2 && <div className="settings">
       <h2>Цвет стен</h2>
       <p>{colors.find(([,hex])=>hex===project.wall)?.[0]??'Свой оттенок'} · {project.wall.toUpperCase()}</p>
       <div className="swatches grid grid-cols-4 gap-3">
@@ -71,8 +101,11 @@ export function Catalog({images,project,add,change,close}:Props){
       </div>
       <label className="custom"><Palette size={18}/>Свой цвет<input type="color" value={project.wall}
         onChange={e=>change({wall:e.target.value},'color')}/></label>
+      <h3>Оттенок паркета</h3>
+      <div className="woods">{floors.map(([title,floor])=><button key={title} aria-pressed={room.floor===floor}
+        onClick={()=>change({room:{...room,floor}})}><i style={{backgroundColor:floor}}/>{title}</button>)}</div>
     </div>}
-    {tab===2 && <div className="settings">
+    {tab===3 && <div className="settings">
       <h2>Освещение</h2>
       <button className="custom" role="switch" aria-checked={project.lamps} onClick={()=>change({lamps:!project.lamps})}>
         <Lightbulb size={18}/>Светильники<i/></button>

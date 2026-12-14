@@ -13,7 +13,7 @@ function texture(width: number, height: number, paint: (c: CanvasRenderingContex
 
 // Each board has its own grain, end joints and a narrow bevel. The stepped
 // pairs of boards line up after the entire pattern is rotated by 45 degrees.
-function parquet(c: CanvasRenderingContext2D) {
+export function parquet(c: CanvasRenderingContext2D, edgeShade = true) {
   let seed = 12
   const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647
   const w = 44, l = w * 5
@@ -57,6 +57,7 @@ function parquet(c: CanvasRenderingContext2D) {
     }
   }
   c.restore()
+  if (!edgeShade) return
   for (const horizontal of [true, false]) {
     const shade = c.createLinearGradient(0, 0, horizontal ? 90 : 0, horizontal ? 0 : 90)
     shade.addColorStop(0, '#48240765')
@@ -67,7 +68,7 @@ function parquet(c: CanvasRenderingContext2D) {
   }
 }
 
-function sky(c: CanvasRenderingContext2D) {
+export function sky(c: CanvasRenderingContext2D) {
   const gradient = c.createLinearGradient(0, 0, 0, 384)
   gradient.addColorStop(0, '#9fd1f3')
   gradient.addColorStop(.7, '#ecfaff')
@@ -88,7 +89,7 @@ function sky(c: CanvasRenderingContext2D) {
   c.fill(new Path2D('M0 310 Q35 282 100 295 Q280 361 512 335 V384 H0 Z'))
 }
 
-function art(c: CanvasRenderingContext2D, small: boolean) {
+export function art(c: CanvasRenderingContext2D, small: boolean) {
   const fill = (path: string, color: string) => {
     c.fillStyle = color
     c.fill(new Path2D(path))
@@ -153,6 +154,48 @@ function drape(side: number) {
   return geo
 }
 
+// A fixed five-point outline keeps buffers and material maps alive while
+// dragging the cut. For a square corner the two bevel vertices coincide.
+function floorLayer(width: number, depth: number, height = 0) {
+  const geometry = new THREE.BufferGeometry()
+  const count = height ? 30 : 5
+  const positions = new THREE.BufferAttribute(new Float32Array(count * 3), 3)
+  const uv = new THREE.BufferAttribute(new Float32Array(count * 2), 2)
+  const indices = [0, 1, 2, 0, 2, 3, 0, 3, 4]
+  if (height) {
+    indices.push(5, 7, 6, 5, 8, 7, 5, 9, 8)
+    // Keep side normals independent from the top and the adjacent faces.
+    for (let i = 10; i < count; i += 4) indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3)
+  }
+  geometry.setIndex(indices)
+  geometry.setAttribute('position', positions)
+  geometry.setAttribute('uv', uv)
+
+  const update = (x: number, z: number) => {
+    const right = width / 2, front = depth / 2, top = height / 2
+    const outline = [[-right, -front], [-right, front], [right - x, front], [right, front - z], [right, -front]]
+    for (let i = 0; i < 5; i++) {
+      const [a, b] = outline[i]
+      positions.setXYZ(i, a, top, b)
+      uv.setXY(i, a / width + .5, .5 - b / depth)
+      if (!height) continue
+      positions.setXYZ(i + 5, a, -top, b)
+      const [c, d] = outline[(i + 1) % 5]
+      const side = 10 + i * 4
+      positions.setXYZ(side, a, top, b)
+      positions.setXYZ(side + 1, a, -top, b)
+      positions.setXYZ(side + 2, c, top, d)
+      positions.setXYZ(side + 3, c, -top, d)
+    }
+    positions.needsUpdate = uv.needsUpdate = true
+    geometry.computeVertexNormals()
+    geometry.computeBoundingSphere()
+    geometry.computeBoundingBox()
+  }
+  update(0, 0)
+  return { geometry, update }
+}
+
 export function room(): THREE.Group {
   const root = new THREE.Group()
   const matte = (color: string) => new THREE.MeshStandardMaterial({ color, roughness: .88 })
@@ -170,10 +213,20 @@ export function room(): THREE.Group {
   const box = (material: THREE.Material, x: number, y: number, z: number, width: number, height: number, depth: number) =>
     mesh(new THREE.BoxGeometry(width, height, depth), material, x, y, z)
 
-  box(matte('#e5d3b9'), -.07, -.115, -.07, 6.14, .17, 4.84)
-  box(matte('#c99767'), 0, -.016, 0, 6, .03, 4.7)
+  const base = floorLayer(6.14, 4.84, .17)
+  const boards = floorLayer(6, 4.7, .03)
+  const surface = floorLayer(6, 4.7)
+  mesh(base.geometry, matte('#e5d3b9'), -.07, -.115, -.07)
+  mesh(boards.geometry, matte('#c99767'), 0, -.016, 0)
   const oak = new THREE.MeshStandardMaterial({ map: texture(1536, 1203, parquet), roughness: .78 })
-  mesh(new THREE.PlaneGeometry(6, 4.7), oak, 0, 0, 0, false).rotation.x = -Math.PI / 2
+  oak.name = 'floor'
+  mesh(surface.geometry, oak, 0, 0, 0, false)
+  root.userData.setCut = (x: number, z: number) => {
+    const dx = THREE.MathUtils.clamp(x, 0, 6), dz = THREE.MathUtils.clamp(z, 0, 4.7)
+    base.update(dx, dz)
+    boards.update(dx, dz)
+    surface.update(dx, dz)
+  }
   box(wall, -.07, 1.535, -2.42, 6.14, 3.13, .14)
   box(wall, -3.07, 1.535, -2.065, .14, 3.13, .57)
   box(wall, -3.07, 1.535, 1.715, .14, 3.13, 1.27)
